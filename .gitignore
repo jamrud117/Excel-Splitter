@@ -1,0 +1,17 @@
+# Node
+node_modules/
+
+# User files
+uploads/
+output/
+
+# Excel
+*.xlsx
+*.xls
+
+# Env
+.env
+
+# OS junk
+.DS_Store
+Thumbs.db
