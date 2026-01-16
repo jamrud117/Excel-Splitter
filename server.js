@@ -9,8 +9,10 @@ const app = express();
 app.use(express.static("public"));
 app.use("/output", express.static("output"));
 
-if (!fs.existsSync("uploads")) fs.mkdirSync("uploads");
-if (!fs.existsSync("output")) fs.mkdirSync("output");
+/* ================= INIT ================= */
+["uploads", "output"].forEach((dir) => {
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir);
+});
 
 const upload = multer({ dest: "uploads/" });
 
@@ -22,100 +24,77 @@ function convertXlsToXlsx(inputPath) {
   return outPath;
 }
 
-const DEBUG_PT = true;
+/* ================= CELL UTIL ================= */
+function getCellText(cell) {
+  if (!cell) return "";
 
+  // 🔥 ExcelJS merge-safe handling
+  if (cell.master) cell = cell.master;
+
+  const v = cell.value;
+  if (v == null) return "";
+
+  if (typeof v === "string") return v;
+
+  if (v.richText) return v.richText.map((t) => t.text).join("");
+
+  if (v.result !== undefined) return String(v.result);
+
+  return String(v);
+}
+
+/* ================= COMPANY ================= */
 const ADDRESS_STOPWORDS = [
   "JL",
   "JALAN",
-  "STREET",
   "RT",
   "RW",
-  "KEL",
   "DESA",
   "KEC",
   "KAB",
   "KOTA",
   "PROVINSI",
   "ZIP",
-  "BREBES",
   "JAWA",
-  "TENGAH",
 ];
 
-/* ================= COMPANY ================= */
 function extractCompanyName(workbook) {
-  console.log("\n========== PT DETECTION DEBUG ==========");
   const blacklist = ["CHINLI PLASTIC MATERIALS"];
 
   for (const sheet of workbook.worksheets) {
-    console.log("\nSheet:", sheet.name);
-
     for (let r = 1; r <= Math.min(sheet.rowCount, 50); r++) {
       const row = sheet.getRow(r);
-
       for (let c = 1; c <= row.cellCount; c++) {
-        const cell = row.getCell(c);
-        const raw = getCellText(cell);
-        if (!raw) continue;
-
-        const text = raw.replace(/\s+/g, " ").toUpperCase().trim();
+        let text = getCellText(row.getCell(c))
+          .replace(/\s+/g, " ")
+          .toUpperCase()
+          .trim();
 
         if (!text.includes("PT")) continue;
-
-        console.log(`\n[${sheet.name}] R${r}C${c}`);
-        console.log("RAW:", raw);
-        console.log("TEXT:", text);
-
-        if (/PT\.?\s+[A-Z]{2,5}[-\d]/.test(text)) {
-          console.log("⛔ SKIPPED (looks like code: PT CPMI / PT CPM-xxx)");
-          continue;
-        }
+        if (/PT\.?\s+[A-Z]{2,5}[-\d]/.test(text)) continue;
 
         const m = text.match(/\bPT\.?\s+([A-Z ]{5,})/);
-
-        if (!m) {
-          console.log("❌ PT found but regex failed");
-          continue;
-        }
+        if (!m) continue;
 
         let name = m[1];
 
-        // potong jika mulai alamat
         for (const w of ADDRESS_STOPWORDS) {
           const i = name.indexOf(" " + w);
-          if (i !== -1) {
-            name = name.substring(0, i);
-          }
+          if (i !== -1) name = name.substring(0, i);
         }
 
         name = name
           .split("INDONESIA")[0]
           .split("TBK")[0]
           .split("LTD")[0]
-          .split("LIMITED")[0]
           .trim();
 
-        // ❌ blacklist filter
-        if (blacklist.some((b) => name.includes(b))) {
-          console.log("⛔ BLACKLISTED:", name);
-          continue;
-        }
-
-        console.log("➡️ Parsed name:", name);
-
-        if (name.split(" ").length >= 2) {
-          console.log("✅ ACCEPTED:", name);
-          console.log("=======================================\n");
-          return name;
-        } else {
-          console.log("❌ Rejected: only one word");
-        }
+        if (blacklist.some((b) => name.includes(b))) continue;
+        if (name.split(" ").length >= 2) return name;
       }
     }
   }
 
-  console.log("❌ NO COMPANY FOUND");
-  console.log("=======================================\n");
   return "UNKNOWN";
 }
 
@@ -130,58 +109,150 @@ function makeInitials(name) {
     .toUpperCase();
 }
 
-function getCellText(cell) {
-  if (!cell || cell.value == null) return "";
-
-  if (typeof cell.value === "string") return cell.value;
-
-  // formula cell
-  if (cell.value.result) return String(cell.value.result);
-
-  // rich text
-  if (cell.value.richText) {
-    return cell.value.richText.map((t) => t.text).join("");
-  }
-
-  return "";
+/* ================= SHEET TYPE ================= */
+function normalizeSheetName(name) {
+  return name
+    .toUpperCase()
+    .replace(/[\s_\-]+/g, " ")
+    .trim();
 }
 
-/* ================= DETECT DOC TYPE ================= */
-function detectSheetType(sheet) {
-  const max = Math.min(sheet.rowCount, 50);
-  for (let r = 1; r <= max; r++) {
+function findItemColumn(sheet) {
+  for (let r = 1; r <= 15; r++) {
     const row = sheet.getRow(r);
     for (let c = 1; c <= row.cellCount; c++) {
-      const cell = row.getCell(c);
-      if (typeof cell.value !== "string") continue;
-
-      const t = cell.value.toUpperCase();
-      if (t.includes("INVOICE")) return "INV";
-      if (t.includes("PACKING LIST") || t.includes("PACKINGLIST")) return "PL";
-      if (t.includes("SURAT JALAN")) return "SJ";
+      const t = getCellText(row.getCell(c)).toUpperCase();
+      if (
+        t.includes("ITEM") ||
+        t.includes("DESCRIPTION") ||
+        t.includes("URAIAN") ||
+        t.includes("NAMA BARANG")
+      ) {
+        return c;
+      }
     }
   }
   return null;
 }
 
-/* ================= DOC NUMBER ================= */
-function extractDocNumber(sheet, type) {
-  const patterns = {
-    INV: /(CPMI[\- ]?\d{4}[\- ]?\d+[A-Z]*)/i,
-    PL: /(CPMI[\- ]?\d{4}[\- ]?\d+[A-Z]*)/i,
-    SJ: /(CM[\- ]?\d+)/i,
-  };
-  const regex = patterns[type];
-  if (!regex) return "";
+function isInvoiceJasa(sheet) {
+  const itemCol = findItemColumn(sheet);
+  if (!itemCol) return false;
 
-  for (const row of sheet._rows || []) {
-    if (!row) continue;
-    for (const cell of row._cells || []) {
-      if (!cell || typeof cell.value !== "string") continue;
-      const m = cell.value.match(regex);
-      if (m) return m[1].replace(/\s+/g, "-");
+  let jasaRows = 0;
+
+  for (let r = 1; r <= sheet.rowCount; r++) {
+    const text = getCellText(sheet.getRow(r).getCell(itemCol))
+      .toUpperCase()
+      .trim();
+
+    if (text.startsWith("JASA ") || text.includes(" JASA")) jasaRows++;
+  }
+
+  return jasaRows >= 2;
+}
+
+function detectSheetType(sheet) {
+  const name = normalizeSheetName(sheet.name);
+
+  // ================= PRIORITY 1: NAMA SHEET =================
+  if (name === "INV JASA" || name.startsWith("INV JASA") || name === "JASA")
+    return "INVJASA";
+
+  if (name === "INV" || name.startsWith("INV ")) return "INV";
+  if (name === "SJ" || name.startsWith("SJ")) return "SJ";
+  if (name === "PL" || name.startsWith("PL")) return "PL";
+
+  // ================= PRIORITY 2: HEADER SAJA =================
+  let hasInvoice = false;
+  let hasPL = false;
+  let hasSJ = false;
+
+  // 🔥 BATASI KE HEADER (misal 10 baris pertama)
+  const HEADER_ROWS = Math.min(sheet.rowCount, 10);
+
+  for (let r = 1; r <= HEADER_ROWS; r++) {
+    const row = sheet.getRow(r);
+    for (let c = 1; c <= row.cellCount; c++) {
+      const t = getCellText(row.getCell(c)).toUpperCase();
+      if (!t) continue;
+
+      // Judul dokumen
+      if (t === "INVOICE") hasInvoice = true;
+      if (t === "PACKING LIST") hasPL = true;
+      if (t === "SURAT JALAN") hasSJ = true;
     }
   }
+
+  if (hasInvoice) return "INV";
+  if (hasPL) return "PL";
+  if (hasSJ) return "SJ";
+
+  return null;
+}
+
+/* ================= DOC NUMBER ================= */
+function normalizeText(text) {
+  if (!text) return "";
+
+  return (
+    text
+      // samakan semua dash (– — ‐ dll) jadi "-"
+      .replace(/[‐-‒–—―]/g, "-")
+      // colon fullwidth → colon biasa
+      .replace(/[：]/g, ":")
+      // non-breaking space → space
+      .replace(/\u00A0/g, " ")
+      // rapikan spasi
+      .replace(/\s+/g, " ")
+      .trim()
+  );
+}
+
+function extractDocNumber(sheet, type) {
+  const patterns = {
+    INV: {
+      allow: /^CPMI-/,
+      regex: /(CPMI-\d{4}-\d{5})/i,
+    },
+    INVJASA: {
+      allow: /^CPMI-/,
+      regex: /(CPMI-\d{4}-\d{5})/i,
+    },
+    PL: {
+      allow: /^CPMI-/,
+      regex: /(CPMI-\d{4}-\d{5})/i,
+    },
+    SJ: {
+      allow: /^CM-/,
+      regex: /(CM-\d{4}-\d+)/i,
+    },
+  };
+
+  const rule = patterns[type];
+  if (!rule) return "";
+
+  for (let r = 1; r <= Math.min(sheet.rowCount, 40); r++) {
+    const row = sheet.getRow(r);
+
+    let rowText = "";
+    for (let c = 1; c <= row.cellCount; c++) {
+      rowText += " " + getCellText(row.getCell(c));
+    }
+
+    rowText = normalizeText(rowText).toUpperCase();
+
+    const match = rowText.match(rule.regex);
+    if (!match) continue;
+
+    const found = match[1];
+
+    // 🔥 FILTER FINAL: pastikan prefix sesuai sheet type
+    if (!rule.allow.test(found)) continue;
+
+    return found;
+  }
+
   return "";
 }
 
@@ -198,30 +269,29 @@ app.post("/upload", upload.single("file"), async (req, res) => {
 
     const company = extractCompanyName(workbook);
     const initials = makeInitials(company);
-
     const files = [];
 
     for (const sheet of workbook.worksheets) {
-      const docType = detectSheetType(sheet);
-      if (!docType) continue; // skip non document sheets
+      const type = detectSheetType(sheet);
+      if (!type) continue;
 
-      const docNo = extractDocNumber(sheet, docType);
+      const docNo = extractDocNumber(sheet, type);
 
       const newWB = new ExcelJS.Workbook();
       const newWS = newWB.addWorksheet(sheet.name);
 
-      sheet.columns.forEach((col) => {
-        newWS.getColumn(col.number).width = col.width;
+      sheet.columns.forEach((c) => {
+        newWS.getColumn(c.number).width = c.width;
       });
 
       sheet.eachRow({ includeEmpty: true }, (row, r) => {
         const newRow = newWS.getRow(r);
         row.eachCell({ includeEmpty: true }, (cell, c) => {
-          const newCell = newRow.getCell(c);
-          if (cell.model?.result !== undefined)
-            newCell.value = cell.model.result;
-          else newCell.value = cell.value;
-          newCell.style = JSON.parse(JSON.stringify(cell.style || {}));
+          newRow.getCell(c).value =
+            cell.model?.result !== undefined ? cell.model.result : cell.value;
+          newRow.getCell(c).style = JSON.parse(
+            JSON.stringify(cell.style || {})
+          );
         });
         newRow.height = row.height;
       });
@@ -244,7 +314,9 @@ app.post("/upload", upload.single("file"), async (req, res) => {
 
       const label = docNo ? `PT. ${initials}-${docNo}` : `PT. ${initials}`;
 
-      const outFile = path.join("output", `${label} ${docType}.xlsx`);
+      const suffix = type === "INVJASA" ? "INV JASA" : type;
+      const outFile = path.join("output", `${label} ${suffix}.xlsx`);
+
       await newWB.xlsx.writeFile(outFile);
 
       files.push({
@@ -261,6 +333,7 @@ app.post("/upload", upload.single("file"), async (req, res) => {
   }
 });
 
+/* ================= SERVER ================= */
 app.listen(3000, () => {
   console.log("Excel Splitter PRO running at http://localhost:3000");
 });

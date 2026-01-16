@@ -7,6 +7,28 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="style.css" />
+
+    <style>
+      /* Drag & Drop enhancement */
+      .upload-box {
+        border: 2px dashed #0d6efd;
+        border-radius: 16px;
+        padding: 40px;
+        text-align: center;
+        cursor: pointer;
+        transition: all 0.2s ease;
+        background: #f8fbff;
+      }
+
+      .upload-box.dragover {
+        background: #e9f2ff;
+        border-color: #0b5ed7;
+      }
+
+      .upload-icon {
+        font-size: 1.2rem;
+      }
+    </style>
   </head>
 
   <body class="bg-light">
@@ -23,12 +45,12 @@
             </div>
 
             <!-- Upload Box -->
-            <label for="file" class="upload-box">
+            <label for="file" class="upload-box" id="dropZone">
               <div class="upload-content">
                 <h5 class="upload-icon text-muted">
-                  📁 Upload File anda disini!
+                  📁 Klik atau Drag & Drop file Excel di sini
                 </h5>
-                <div id="fileName" class="text-muted small mt-1"></div>
+                <div id="fileName" class="text-muted small mt-2"></div>
               </div>
               <input type="file" id="file" class="d-none" accept=".xlsx,.xls" />
             </label>
@@ -50,10 +72,52 @@
     <script src="split.js"></script>
 
     <script>
-      // tampilkan nama file saat dipilih
-      document.getElementById("file").addEventListener("change", function () {
-        const name = this.files[0]?.name || "";
-        document.getElementById("fileName").innerText = name;
+      const dropZone = document.getElementById("dropZone");
+      const fileInput = document.getElementById("file");
+      const fileName = document.getElementById("fileName");
+
+      function setFile(file) {
+        if (!file) return;
+
+        const ext = file.name.split(".").pop().toLowerCase();
+        if (!["xls", "xlsx"].includes(ext)) {
+          alert("Hanya file Excel (.xls, .xlsx) yang diperbolehkan");
+          return;
+        }
+
+        // Inject file ke input
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        fileInput.files = dt.files;
+
+        fileName.innerText = file.name;
+      }
+
+      // klik pilih file
+      fileInput.addEventListener("change", function () {
+        setFile(this.files[0]);
+      });
+
+      // drag enter / over
+      ["dragenter", "dragover"].forEach((evt) => {
+        dropZone.addEventListener(evt, (e) => {
+          e.preventDefault();
+          dropZone.classList.add("dragover");
+        });
+      });
+
+      // drag leave / drop
+      ["dragleave", "drop"].forEach((evt) => {
+        dropZone.addEventListener(evt, (e) => {
+          e.preventDefault();
+          dropZone.classList.remove("dragover");
+        });
+      });
+
+      // drop file
+      dropZone.addEventListener("drop", (e) => {
+        const file = e.dataTransfer.files[0];
+        setFile(file);
       });
     </script>
   </body>
