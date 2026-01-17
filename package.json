@@ -20,5 +20,13 @@
   "description": "",
   "devDependencies": {
     "nodemon": "^3.1.11"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jamrud117/Excel-Splitter.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jamrud117/Excel-Splitter/issues"
+  },
+  "homepage": "https://github.com/jamrud117/Excel-Splitter#readme"
 }

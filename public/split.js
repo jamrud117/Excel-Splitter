@@ -26,7 +26,9 @@ async function upload() {
     html += `
         <div class="result-item">
           <div class="result-name">${f.name}</div>
-          <a href="${f.file}" download="${f.name}" class="btn btn-success btn-sm">Download</a>
+            <a href="${f.file}" download="${f.name}" class="btn btn-success btn-sm">
+              Download
+            </a>
         </div>
       `;
   });

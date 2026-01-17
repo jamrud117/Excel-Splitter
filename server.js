@@ -83,11 +83,7 @@ function extractCompanyName(workbook) {
           if (i !== -1) name = name.substring(0, i);
         }
 
-        name = name
-          .split("INDONESIA")[0]
-          .split("TBK")[0]
-          .split("LTD")[0]
-          .trim();
+        name = name.split("TBK")[0].split("LTD")[0].trim();
 
         if (blacklist.some((b) => name.includes(b))) continue;
         if (name.split(" ").length >= 2) return name;
@@ -115,41 +111,6 @@ function normalizeSheetName(name) {
     .toUpperCase()
     .replace(/[\s_\-]+/g, " ")
     .trim();
-}
-
-function findItemColumn(sheet) {
-  for (let r = 1; r <= 15; r++) {
-    const row = sheet.getRow(r);
-    for (let c = 1; c <= row.cellCount; c++) {
-      const t = getCellText(row.getCell(c)).toUpperCase();
-      if (
-        t.includes("ITEM") ||
-        t.includes("DESCRIPTION") ||
-        t.includes("URAIAN") ||
-        t.includes("NAMA BARANG")
-      ) {
-        return c;
-      }
-    }
-  }
-  return null;
-}
-
-function isInvoiceJasa(sheet) {
-  const itemCol = findItemColumn(sheet);
-  if (!itemCol) return false;
-
-  let jasaRows = 0;
-
-  for (let r = 1; r <= sheet.rowCount; r++) {
-    const text = getCellText(sheet.getRow(r).getCell(itemCol))
-      .toUpperCase()
-      .trim();
-
-    if (text.startsWith("JASA ") || text.includes(" JASA")) jasaRows++;
-  }
-
-  return jasaRows >= 2;
 }
 
 function detectSheetType(sheet) {
