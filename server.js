@@ -16,11 +16,48 @@ app.use("/output", express.static("output"));
 
 const upload = multer({ dest: "uploads/" });
 
-/* ================= XLS → XLSX ================= */
+/* ================= XLS → XLSX (FLATTEN VALUE FIRST) ================= */
 function convertXlsToXlsx(inputPath) {
-  const wb = XLSX.readFile(inputPath, { type: "binary" });
+  // 🔥 BACA XLS, AMBIL CACHED RESULT
+  const wb = XLSX.readFile(inputPath, {
+    cellFormula: true,
+    cellNF: true,
+    cellText: false,
+  });
+
+  // 🔥 FLATTEN SEMUA SHEET → VALUE ONLY
+  wb.SheetNames.forEach((sheetName) => {
+    const sheet = wb.Sheets[sheetName];
+    if (!sheet) return;
+
+    Object.keys(sheet).forEach((addr) => {
+      if (addr.startsWith("!")) return;
+
+      const cell = sheet[addr];
+
+      // jika formula → pakai cached result
+      if (cell.f) {
+        if (cell.v !== undefined && cell.v !== null && !Number.isNaN(cell.v)) {
+          sheet[addr] = {
+            t: cell.t,
+            v: cell.v,
+          };
+        } else {
+          delete sheet[addr];
+        }
+        return;
+      }
+
+      // value biasa tapi invalid
+      if (cell.v === undefined || cell.v === null || Number.isNaN(cell.v)) {
+        delete sheet[addr];
+      }
+    });
+  });
+
   const outPath = inputPath + ".xlsx";
   XLSX.writeFile(wb, outPath, { bookType: "xlsx" });
+
   return outPath;
 }
 
@@ -28,7 +65,6 @@ function convertXlsToXlsx(inputPath) {
 function getCellText(cell) {
   if (!cell) return "";
 
-  // 🔥 ExcelJS merge-safe handling
   if (cell.master) cell = cell.master;
 
   const v = cell.value;
@@ -116,7 +152,6 @@ function normalizeSheetName(name) {
 function detectSheetType(sheet) {
   const name = normalizeSheetName(sheet.name);
 
-  // ================= PRIORITY 1: NAMA SHEET =================
   if (name === "INV JASA" || name.startsWith("INV JASA") || name === "JASA")
     return "INVJASA";
 
@@ -124,12 +159,10 @@ function detectSheetType(sheet) {
   if (name === "SJ" || name.startsWith("SJ")) return "SJ";
   if (name === "PL" || name.startsWith("PL")) return "PL";
 
-  // ================= PRIORITY 2: HEADER SAJA =================
   let hasInvoice = false;
   let hasPL = false;
   let hasSJ = false;
 
-  // 🔥 BATASI KE HEADER (misal 10 baris pertama)
   const HEADER_ROWS = Math.min(sheet.rowCount, 10);
 
   for (let r = 1; r <= HEADER_ROWS; r++) {
@@ -138,7 +171,6 @@ function detectSheetType(sheet) {
       const t = getCellText(row.getCell(c)).toUpperCase();
       if (!t) continue;
 
-      // Judul dokumen
       if (t === "INVOICE") hasInvoice = true;
       if (t === "PACKING LIST") hasPL = true;
       if (t === "SURAT JALAN") hasSJ = true;
@@ -156,38 +188,20 @@ function detectSheetType(sheet) {
 function normalizeText(text) {
   if (!text) return "";
 
-  return (
-    text
-      // samakan semua dash (– — ‐ dll) jadi "-"
-      .replace(/[‐-‒–—―]/g, "-")
-      // colon fullwidth → colon biasa
-      .replace(/[：]/g, ":")
-      // non-breaking space → space
-      .replace(/\u00A0/g, " ")
-      // rapikan spasi
-      .replace(/\s+/g, " ")
-      .trim()
-  );
+  return text
+    .replace(/[‐-‒–—―]/g, "-")
+    .replace(/[：]/g, ":")
+    .replace(/\u00A0/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function extractDocNumber(sheet, type) {
   const patterns = {
-    INV: {
-      allow: /^CPMI-/,
-      regex: /(CPMI-\d{4}-\d{5})/i,
-    },
-    INVJASA: {
-      allow: /^CPMI-/,
-      regex: /(CPMI-\d{4}-\d{5})/i,
-    },
-    PL: {
-      allow: /^CPMI-/,
-      regex: /(CPMI-\d{4}-\d{5})/i,
-    },
-    SJ: {
-      allow: /^CM-/,
-      regex: /(CM-\d{4}-\d+)/i,
-    },
+    INV: { allow: /^CPMI-/, regex: /(CPMI-\d{4}-\d{5})/i },
+    INVJASA: { allow: /^CPMI-/, regex: /(CPMI-\d{4}-\d{5})/i },
+    PL: { allow: /^CPMI-/, regex: /(CPMI-\d{4}-\d{5})/i },
+    SJ: { allow: /^CM-/, regex: /(CM-\d{4}-\d+)/i },
   };
 
   const rule = patterns[type];
@@ -195,23 +209,15 @@ function extractDocNumber(sheet, type) {
 
   for (let r = 1; r <= Math.min(sheet.rowCount, 40); r++) {
     const row = sheet.getRow(r);
-
     let rowText = "";
+
     for (let c = 1; c <= row.cellCount; c++) {
       rowText += " " + getCellText(row.getCell(c));
     }
 
     rowText = normalizeText(rowText).toUpperCase();
-
-    const match = rowText.match(rule.regex);
-    if (!match) continue;
-
-    const found = match[1];
-
-    // 🔥 FILTER FINAL: pastikan prefix sesuai sheet type
-    if (!rule.allow.test(found)) continue;
-
-    return found;
+    const m = rowText.match(rule.regex);
+    if (m && rule.allow.test(m[1])) return m[1];
   }
 
   return "";
@@ -221,6 +227,7 @@ function extractDocNumber(sheet, type) {
 app.post("/upload", upload.single("file"), async (req, res) => {
   try {
     let filePath = req.file.path;
+
     if (path.extname(req.file.originalname).toLowerCase() === ".xls") {
       filePath = convertXlsToXlsx(filePath);
     }
@@ -274,7 +281,6 @@ app.post("/upload", upload.single("file"), async (req, res) => {
       }
 
       const label = docNo ? `PT. ${initials}-${docNo}` : `PT. ${initials}`;
-
       const suffix = type === "INVJASA" ? "INV JASA" : type;
       const outFile = path.join("output", `${label} ${suffix}.xlsx`);
 
